@@ -11,6 +11,7 @@ import {
 import pkg from '../package.json' with { type: 'json' }
 import type { Env } from './config/env'
 import { buildLoggerOptions } from './lib/logger'
+import { createPrisma } from './lib/prisma'
 import { healthRoutes } from './modules/health/routes'
 import { registerDocs } from './plugins/docs'
 import { registerErrorHandling } from './plugins/error-handler'
@@ -23,6 +24,13 @@ export async function buildApp(env: Env) {
     // O id é sempre gerado pelo servidor: um header vindo do cliente não é confiável.
     requestIdHeader: false,
   }).withTypeProvider<ZodTypeProvider>()
+
+  // Um único cliente por processo; a conexão fecha junto com a aplicação.
+  const prisma = createPrisma(env.DATABASE_URL)
+  app.decorate('prisma', prisma)
+  app.addHook('onClose', async () => {
+    await prisma.$disconnect()
+  })
 
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)

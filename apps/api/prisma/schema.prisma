@@ -1,0 +1,421 @@
+// Vértice Store — modelo de dados.
+// Valores monetários em centavos (Int). Constraints que o Prisma não expressa
+// (CHECK, índices parciais, pg_trgm) ficam no SQL da migration inicial.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+enum TokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  PREPARING
+  SHIPPED
+  DELIVERED
+  CANCELED
+}
+
+enum PaymentStatus {
+  PENDING
+  IN_PROCESS
+  APPROVED
+  REJECTED
+  CANCELED
+  REFUNDED
+}
+
+enum CouponType {
+  PERCENTAGE
+  FIXED
+}
+
+enum InventoryMovementType {
+  RESERVATION
+  RELEASE
+  ADJUSTMENT
+  RETURN
+}
+
+// ─── Identidade ──────────────────────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  email           String    @unique // sempre minúsculo (CHECK)
+  name            String
+  passwordHash    String
+  role            Role      @default(CUSTOMER)
+  emailVerifiedAt DateTime?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  sessions           Session[]
+  authTokens         AuthToken[]
+  addresses          Address[]
+  cart               Cart?
+  favorites          Favorite[]
+  orders             Order[]
+  statusChanges      OrderStatusHistory[]
+  inventoryMovements InventoryMovement[]
+
+  @@index([role, createdAt])
+}
+
+/// Refresh token rotativo. O token em si nunca é guardado, só o hash.
+model Session {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  /// Todas as rotações de um mesmo login. Reuso de um token antigo revoga a família.
+  familyId  String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+/// Tokens de uso único (verificação de e-mail, redefinição de senha), guardados como hash.
+model AuthToken {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String       @db.Uuid
+  purpose   TokenPurpose
+  tokenHash String       @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime     @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+model Address {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  label         String
+  recipientName String
+  zipCode       String   @db.Char(8)
+  street        String
+  number        String
+  complement    String?
+  district      String
+  city          String
+  state         String   @db.Char(2)
+  phone         String?
+  /// No máximo um endereço padrão por usuário (índice único parcial).
+  isDefault     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ─── Catálogo ────────────────────────────────────────────────────────────────
+
+model Category {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String   @unique
+  description String?
+  parentId    String?  @db.Uuid
+  position    Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@index([parentId, position])
+}
+
+model Product {
+  id            String        @id @default(uuid()) @db.Uuid
+  name          String
+  slug          String        @unique
+  description   String
+  /// Composição, modelagem e cuidados.
+  details       String?
+  categoryId    String        @db.Uuid
+  status        ProductStatus @default(DRAFT)
+  /// Menor preço entre as variantes ativas. Mantido pelo serviço, base da ordenação por preço.
+  minPriceCents Int           @default(0)
+  /// Unidades vendidas (pagamentos aprovados). Base da ordenação por popularidade.
+  soldCount     Int           @default(0)
+  publishedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  category   Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  variants   ProductVariant[]
+  images     ProductImage[]
+  favorites  Favorite[]
+  orderItems OrderItem[]
+  // + GIN pg_trgm em "name" (migration SQL)
+
+  @@index([status, publishedAt])
+  @@index([categoryId, status])
+  @@index([minPriceCents])
+  @@index([soldCount])
+  /// Busca por nome com ILIKE '%termo%'. A extensão pg_trgm é criada na migration inicial.
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_name_trgm_idx")
+}
+
+model ProductVariant {
+  id                  String   @id @default(uuid()) @db.Uuid
+  productId           String   @db.Uuid
+  sku                 String   @unique
+  size                String
+  color               String
+  colorHex            String   @db.Char(7)
+  priceCents          Int
+  /// Preço "de" para remarcação; quando presente, maior que priceCents (CHECK).
+  compareAtPriceCents Int?
+  /// Nunca negativo (CHECK). Reservado na criação do pedido.
+  stock               Int      @default(0)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  product            Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems          CartItem[]
+  orderItems         OrderItem[]
+  inventoryMovements InventoryMovement[]
+
+  @@unique([productId, size, color])
+  @@index([size])
+  @@index([color])
+}
+
+model ProductImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  productId String   @db.Uuid
+  url       String
+  alt       String
+  position  Int
+  /// Quando preenchida, a imagem pertence à galeria daquela cor.
+  color     String?
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, position])
+}
+
+model Favorite {
+  userId    String   @db.Uuid
+  productId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@index([productId])
+}
+
+// ─── Carrinho e cupons ───────────────────────────────────────────────────────
+
+model Cart {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+}
+
+model CartItem {
+  id        String   @id @default(uuid()) @db.Uuid
+  cartId    String   @db.Uuid
+  variantId String   @db.Uuid
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId])
+}
+
+model Coupon {
+  id               String     @id @default(uuid()) @db.Uuid
+  /// Sempre maiúsculo (CHECK).
+  code             String     @unique
+  description      String?
+  type             CouponType
+  /// PERCENTAGE: 1–100. FIXED: centavos (> 0).
+  value            Int
+  minSubtotalCents Int?
+  maxDiscountCents Int?
+  startsAt         DateTime?
+  endsAt           DateTime?
+  usageLimit       Int?
+  /// Incrementado só na aprovação do pagamento, com update condicional ao limite.
+  usageCount       Int        @default(0)
+  perUserLimit     Int?
+  isActive         Boolean    @default(true)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  orders Order[]
+}
+
+// ─── Pedidos e pagamentos ────────────────────────────────────────────────────
+
+model Order {
+  id             String      @id @default(uuid()) @db.Uuid
+  /// Número legível exibido ao cliente (VX-000123).
+  number         Int         @unique @default(autoincrement())
+  userId         String      @db.Uuid
+  status         OrderStatus @default(PENDING_PAYMENT)
+  /// total = subtotal − desconto + frete (CHECK).
+  subtotalCents  Int
+  discountCents  Int         @default(0)
+  shippingCents  Int
+  totalCents     Int
+  couponId       String?     @db.Uuid
+  couponCode     String?
+  // Snapshot do endereço: editar o endereço depois não altera o pedido.
+  shipRecipient  String
+  shipZipCode    String      @db.Char(8)
+  shipStreet     String
+  shipNumber     String
+  shipComplement String?
+  shipDistrict   String
+  shipCity       String
+  shipState      String      @db.Char(2)
+  shipPhone      String?
+  trackingCode   String?
+  /// Pedidos pendentes após esta data são cancelados e o estoque é liberado.
+  expiresAt      DateTime
+  paidAt         DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  coupon        Coupon?              @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  items         OrderItem[]
+  payments      Payment[]
+  statusHistory OrderStatusHistory[]
+  inventory     InventoryMovement[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([status, expiresAt])
+  @@index([paidAt])
+  @@index([couponId, userId])
+}
+
+/// Snapshot do que foi comprado, independente de mudanças futuras no catálogo.
+model OrderItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  orderId        String  @db.Uuid
+  productId      String  @db.Uuid
+  variantId      String  @db.Uuid
+  productName    String
+  /// Ex.: "M · Areia"
+  variantLabel   String
+  sku            String
+  imageUrl       String?
+  unitPriceCents Int
+  quantity       Int
+  /// unitPriceCents × quantity (CHECK).
+  totalCents     Int
+
+  order   Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+model OrderStatusHistory {
+  id        String       @id @default(uuid()) @db.Uuid
+  orderId   String       @db.Uuid
+  from      OrderStatus?
+  to        OrderStatus
+  note      String?
+  /// null = sistema (webhook, expiração).
+  actorId   String?      @db.Uuid
+  createdAt DateTime     @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+}
+
+model Payment {
+  id                   String        @id @default(uuid()) @db.Uuid
+  orderId              String        @db.Uuid
+  provider             String        @default("MERCADO_PAGO")
+  providerPreferenceId String?
+  providerPaymentId    String?       @unique
+  status               PaymentStatus @default(PENDING)
+  statusDetail         String?
+  method               String?
+  amountCents          Int
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+// ─── Estoque ─────────────────────────────────────────────────────────────────
+
+model InventoryMovement {
+  id         String                @id @default(uuid()) @db.Uuid
+  variantId  String                @db.Uuid
+  type       InventoryMovementType
+  /// Delta com sinal: reserva negativa, liberação positiva.
+  quantity   Int
+  stockAfter Int
+  reason     String?
+  orderId    String?               @db.Uuid
+  actorId    String?               @db.Uuid
+  createdAt  DateTime              @default(now())
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  order   Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  actor   User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([variantId, createdAt])
+  @@index([orderId])
+  @@index([createdAt])
+}

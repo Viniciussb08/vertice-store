@@ -11,6 +11,9 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   /** Origem do front. Em produção, front e API ficam na mesma origem atrás do Nginx. */
   WEB_ORIGIN: z.url().default('http://localhost:5173'),
+  DATABASE_URL: z
+    .string()
+    .regex(/^postgres(ql)?:\/\//, 'Use uma URL postgresql://usuario:senha@host:porta/banco'),
   API_DOCS_ENABLED: booleanish.default(true),
   /** Ativar quando a API estiver atrás de um proxy reverso (Nginx), para ler o IP real. */
   TRUST_PROXY: booleanish.default(false),

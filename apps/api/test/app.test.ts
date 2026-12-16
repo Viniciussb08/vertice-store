@@ -50,6 +50,23 @@ describe('GET /api/health', () => {
   })
 })
 
+describe('GET /api/health/ready', () => {
+  it('responde ready quando o banco está acessível', async () => {
+    app = await createTestApp()
+    const res = await app.inject({ method: 'GET', url: '/api/health/ready' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ status: 'ready' })
+  })
+
+  it('responde 503 sem expor detalhes quando o banco está fora do ar', async () => {
+    app = await createTestApp({ DATABASE_URL: 'postgresql://vertice:vertice@127.0.0.1:1/nada' })
+    const res = await app.inject({ method: 'GET', url: '/api/health/ready' })
+    expect(res.statusCode).toBe(503)
+    expect(apiErrorBodySchema.parse(res.json()).error.code).toBe('SERVICE_UNAVAILABLE')
+    expect(res.body).not.toContain('127.0.0.1')
+  })
+})
+
 describe('tratamento global de erros', () => {
   it('rota inexistente → 404 no formato padrão', async () => {
     await appWithProbes()

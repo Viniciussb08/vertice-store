@@ -140,7 +140,7 @@ erDiagram
 
 As 14 entidades do briefing, mais três de suporte justificadas: **Session** (refresh tokens rotativos e revogáveis), **AuthToken** (verificação de e-mail e reset de senha) e **OrderStatusHistory** (linha do tempo do acompanhamento do pedido e auditoria do admin).
 
-Rascunho do schema Prisma. A versão final é escrita e migrada na Etapa 2.
+Resumo do schema Prisma. A versão completa e migrada está em [`apps/api/prisma/schema.prisma`](../apps/api/prisma/schema.prisma) (Etapa 2).
 
 ```prisma
 enum Role          { CUSTOMER ADMIN }
@@ -371,7 +371,16 @@ model InventoryMovement {
 }
 ```
 
-Constraints adicionais via SQL na migration: `CHECK (stock >= 0)`, `CHECK (quantity > 0)` em itens, `CHECK (price_cents >= 0)`, faixa de `value` do cupom conforme o tipo, e extensão `pg_trgm`.
+Constraints adicionais na migration inicial (`apps/api/prisma/migrations/*_init/migration.sql`), cada uma coberta por teste de integração em `apps/api/test/database.test.ts`:
+
+- `CHECK` de estoque e preço não negativos, preço "de" maior que o atual, cor em hexadecimal.
+- E-mail sempre minúsculo, CEP com 8 dígitos e UF com 2 letras maiúsculas.
+- Pedido: `total = subtotal − desconto + frete` e desconto ≤ subtotal. Item: `total = unitário × quantidade`.
+- Cupom: percentual entre 1 e 100, código em maiúsculas, uso dentro do limite e período coerente.
+- Índice único parcial: no máximo um endereço padrão por usuário.
+- Extensão `pg_trgm` com índice GIN em `Product.name` (declarado também no schema, para o Prisma não removê-lo em migrations futuras).
+
+O Prisma ignora `CHECK` e índices parciais ao comparar schema e banco: eles não somem em migrations futuras. Isso foi conferido com `prisma migrate diff` (diferença vazia).
 
 ---
 
@@ -478,11 +487,11 @@ Cada etapa só termina com lint, typecheck, testes e build passando, `PROJECT_ST
 
 Este ambiente tem acesso de rede restrito aos registros de pacotes (npm). Verificado na Etapa 0:
 
-| Recurso                          | Situação                                                           | Tratamento                                                                                                                                                                                                                                                      |
-| -------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PostgreSQL 16                    | Disponível localmente                                              | Desenvolvimento e testes usam um Postgres real, não mocks.                                                                                                                                                                                                      |
-| Chrome para Playwright           | Disponível (Chrome for Testing 158)                                | Playwright aponta para o Chrome do sistema; o download de browsers do Playwright está bloqueado.                                                                                                                                                                |
-| Docker                           | Daemon funciona, **Docker Hub bloqueado**                          | Dockerfiles e compose são escritos e validados com `docker compose config`. O `up` completo depende de liberar `registry-1.docker.io`, `auth.docker.io` e `production.cloudflare.docker.com`, ou de rodar na máquina do usuário.                                |
-| API do Mercado Pago              | **Bloqueada**                                                      | Implementação segue a API documentada. Testes automatizados usam gateway fake e assinaturas HMAC reais. O teste ponta a ponta no sandbox exige credenciais de teste no `.env` e uma URL pública para o webhook (ngrok ou similar), feito na máquina do usuário. |
-| Fotos de produto (Unsplash etc.) | **Bloqueadas**                                                     | Sem liberar um host de imagens, o seed referencia URLs externas, que carregam no navegador do usuário mas não nos testes visuais daqui. Liberar `images.unsplash.com` permite baixar e versionar as fotos do seed no repositório.                               |
-| Prisma 7                         | Versão nova (configuração via `prisma.config.ts` e driver adapter) | Configuração conferida na documentação oficial no início da Etapa 2.                                                                                                                                                                                            |
+| Recurso                          | Situação                                                                                     | Tratamento                                                                                                                                                                                                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL 16                    | Disponível localmente                                                                        | Desenvolvimento e testes usam um Postgres real, não mocks.                                                                                                                                                                                                      |
+| Chrome para Playwright           | Disponível (Chrome for Testing 158)                                                          | Playwright aponta para o Chrome do sistema; o download de browsers do Playwright está bloqueado.                                                                                                                                                                |
+| Docker                           | Daemon funciona, **Docker Hub bloqueado**                                                    | Dockerfiles e compose são escritos e validados com `docker compose config`. O `up` completo depende de liberar `registry-1.docker.io`, `auth.docker.io` e `production.cloudflare.docker.com`, ou de rodar na máquina do usuário.                                |
+| API do Mercado Pago              | **Bloqueada**                                                                                | Implementação segue a API documentada. Testes automatizados usam gateway fake e assinaturas HMAC reais. O teste ponta a ponta no sandbox exige credenciais de teste no `.env` e uma URL pública para o webhook (ngrok ou similar), feito na máquina do usuário. |
+| Fotos de produto (Unsplash etc.) | **Bloqueadas**                                                                               | Sem liberar um host de imagens, o seed referencia URLs externas, que carregam no navegador do usuário mas não nos testes visuais daqui. Liberar `images.unsplash.com` permite baixar e versionar as fotos do seed no repositório.                               |
+| Prisma                           | Prisma 8 saiu com novo formato de projeto; o motor de migrations vem de `binaries.prisma.sh` | **Prisma 7.10** (suporte completo, documentado), configuração em `prisma7.config.ts`, driver adapter `pg`, cliente gerado em `src/generated`. Domínio liberado pelo usuário em 16/12                                                                            |
