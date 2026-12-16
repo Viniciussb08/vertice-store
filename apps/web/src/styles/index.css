@@ -1,0 +1,129 @@
+@import '@fontsource-variable/bodoni-moda/opsz.css';
+@import '@fontsource-variable/bodoni-moda/opsz-italic.css';
+@import '@fontsource-variable/schibsted-grotesk/wght.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import 'tailwindcss';
+
+/*
+ * Tokens da Vértice. Os padrões do Tailwind são zerados de propósito:
+ * só existe no sistema o que foi decidido na direção de arte (docs/ARQUITETURA.md §5).
+ */
+@theme {
+  --color-*: initial;
+  --color-paper: #f2efe8;
+  --color-paper-deep: #e8e4da;
+  --color-ink: #151412;
+  --color-graphite: #5e5a53;
+  --color-rule: #d9d4c8;
+  --color-oxide: #a4401c;
+
+  --font-*: initial;
+  --font-display: 'Bodoni Moda Variable', 'Didot', 'Bodoni 72', serif;
+  --font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+
+  --text-*: initial;
+  --text-d1: clamp(2.75rem, 5.5vw + 0.5rem, 4.5rem);
+  --text-d1--line-height: 0.96;
+  --text-d1--letter-spacing: -0.015em;
+  --text-d2: clamp(2.25rem, 3.5vw + 0.5rem, 3.25rem);
+  --text-d2--line-height: 1;
+  --text-d2--letter-spacing: -0.01em;
+  --text-d3: clamp(1.75rem, 2vw + 0.75rem, 2.25rem);
+  --text-d3--line-height: 1.08;
+  --text-h: 1.5rem;
+  --text-h--line-height: 1.2;
+  --text-lead: 1.125rem;
+  --text-lead--line-height: 1.55;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.6;
+  --text-small: 0.8125rem;
+  --text-small--line-height: 1.5;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1.4;
+  --text-label--letter-spacing: 0.08em;
+
+  --radius-*: initial;
+
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 100%;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-optical-sizing: auto;
+  }
+
+  body {
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+
+  ::selection {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Moldura da página: largura máxima e margens laterais consistentes em todo o site. */
+@utility frame {
+  max-width: 90rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+  @media (width >= 48rem) {
+    padding-inline: 2.5rem;
+  }
+}
+
+/* Rótulo editorial: mono, caixa alta, espaçado. Usado em metadados, seções e SKUs. */
+@utility label {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  letter-spacing: var(--text-label--letter-spacing);
+  text-transform: uppercase;
+}
+
+/*
+ * Link editorial: um fio sempre visível (o link precisa parecer link também no toque)
+ * e, no hover/foco, a tinta se desenha sobre ele da esquerda para a direita.
+ */
+@utility link-draw {
+  padding-bottom: 2px;
+  background-image:
+    linear-gradient(currentColor, currentColor),
+    linear-gradient(var(--color-graphite), var(--color-graphite));
+  background-size:
+    0% 1px,
+    100% 1px;
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  transition: background-size 320ms var(--ease-out-quart);
+  &:hover,
+  &:focus-visible {
+    background-size:
+      100% 1px,
+      100% 1px;
+  }
+}
